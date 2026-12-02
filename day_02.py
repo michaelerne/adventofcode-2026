@@ -1,29 +1,28 @@
 from run_util import run_puzzle
 
 WAYPOINTS = "oygbvr"
+POSITION_BY_COLOR = {color: position for position, color in enumerate(WAYPOINTS, start=1)}
 
 
-def parse_data(data: str) -> list[int]:
-    return [WAYPOINTS.index(color) + 1 for color in data.strip()]
-
-
-def travel_distance(positions: list[int]) -> int:
-    current = 0
-    distance = 0
-    for target in positions:
-        distance += target - current
-        if target <= current:
-            distance += len(WAYPOINTS)
-        current = target
-    return distance
+def parse_data(data: str) -> str:
+    return data.strip()
 
 
 def part_a(data: str) -> int:
-    return travel_distance(parse_data(data))
+    previous = 0
+    wraps = 0
+    for color in parse_data(data):
+        position = POSITION_BY_COLOR[color]
+        if position <= previous:
+            wraps += 1
+        previous = position
+    return wraps * 6 + previous
 
 
 def part_b(data: str) -> int:
-    return travel_distance(sorted(parse_data(data), reverse=True))
+    program = parse_data(data)
+    last_color = next(color for color in WAYPOINTS if color in program)
+    return (len(program) - 1) * 6 + POSITION_BY_COLOR[last_color]
 
 
 def main():
