@@ -1,58 +1,38 @@
 from run_util import run_puzzle
-from itertools import combinations
 
 
-def parse_data(data):
-    return {
-        (x, y)
-        for y, row in enumerate(data.splitlines())
-        for x, cell in enumerate(row) if cell == "#"
-    }
+TREE_BITS = str.maketrans(".#", "01")
+
+
+def pack_tree_grid(data):
+    rows = data.splitlines()
+    width = max(map(len, rows), default=0)
+    max_side = max(0, min(width, len(rows)) - 1)
+
+    stride = width + max_side
+    padded = "".join(row.ljust(stride, ".") for row in rows)
+    trees = int(padded.translate(TREE_BITS) or "0", 2)
+    return trees, stride, max_side
 
 
 def part_a(data):
-    trees = parse_data(data)
-    squares = set()
+    trees, stride, max_side = pack_tree_grid(data)
+    squares = 0
+    for side in range(1, max_side + 1):
+        vertical_pairs = trees & (trees >> (side * stride))
+        squares += (vertical_pairs & (vertical_pairs >> side)).bit_count()
 
-    for x, y in trees:
-        right_candidates = [
-            r_x
-            for r_x, r_y in trees
-            if r_y == y and r_x > x
-        ]
-
-        for right_x in right_candidates:
-            side = right_x - x
-            bottom_y = y + side
-
-            if (x, bottom_y) in trees and (right_x, bottom_y) in trees:
-                squares.add(
-                    (
-                        (x, y), (right_x, y),
-                        (x, bottom_y), (right_x, bottom_y)
-                    )
-                )
-
-    return len(squares)
+    return squares
 
 
 def part_b(data):
-    trees = parse_data(data)
-    squares = set()
-
-    for a, b in combinations(trees, 2):
-        a_x, a_y = a
-        b_x, b_y = b
-        d_x, d_y = b_x - a_x, b_y - a_y
-
-        for offset_x, offset_y in ((-d_y, d_x), (d_y, -d_x)):
-            c = (a_x + offset_x, a_y + offset_y)
-            d = (b_x + offset_x, b_y + offset_y)
-
-            if c in trees and d in trees:
-                squares.add(frozenset((a, b, c, d)))
-
-    return len(squares)
+    trees, stride, max_span = pack_tree_grid(data)
+    squares = 0
+    for dx in range(1, max_span + 1):
+        for dy in range(max_span - dx + 1):
+            edges = trees & (trees >> (dy * stride + dx))
+            squares += (edges & (edges >> (dx * stride - dy))).bit_count()
+    return squares
 
 
 def main():
