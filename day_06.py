@@ -1,10 +1,9 @@
-from collections import defaultdict, deque
-from collections.abc import Iterable
+from collections import defaultdict
 
 from run_util import run_puzzle
 
 
-Neighbors = dict[int, set[int]]
+Neighbors = dict[str, set[str]]
 Point = tuple[int, int]
 
 
@@ -20,44 +19,49 @@ EXAMPLE = """7-8
 def parse_data(data: str) -> Neighbors:
     neighbors: Neighbors = defaultdict(set)
     for line in data.splitlines():
-        light, *adjacent = map(int, line.replace('-', ',').split(','))
-        neighbors[light].update(adjacent)
-        for other in adjacent:
+        light, connections = line.split('-')
+        adjacent = neighbors[light]
+        for other in connections.split(','):
+            adjacent.add(other)
             neighbors[other].add(light)
     return neighbors
 
 
-def distances_from(neighbors: Neighbors, starts: Iterable[int]) -> dict[int, int]:
-    distances = dict.fromkeys(starts, 0)
-    queue = deque(distances)
-    while queue:
-        light = queue.popleft()
-        for other in neighbors[light]:
-            if other not in distances:
-                distances[other] = distances[light] + 1
-                queue.append(other)
-    return distances
+def straight_line(neighbors: Neighbors, previous: str, current: str) -> list[str]:
+    path = [previous, current]
+    while True:
+        for other in neighbors[current]:
+            if other != previous and len(neighbors[previous] & neighbors[other]) == 1:
+                previous, current = current, other
+                path.append(current)
+                break
+        else:
+            return path
+
+
+def grid_edge(neighbors: Neighbors) -> list[str]:
+    start = next(iter(neighbors))
+    border = straight_line(neighbors, start, next(iter(neighbors[start])))[-1]
+    along_edge = next(light for light in neighbors[border] if len(neighbors[light]) < 4)
+    to_corner = straight_line(neighbors, border, along_edge)
+    return straight_line(neighbors, to_corner[-1], to_corner[-2])
 
 
 def part_a(data: str) -> int:
     neighbors = parse_data(data)
-    boundary = [light for light, adjacent in neighbors.items() if len(adjacent) < 4]
-    distances = distances_from(neighbors, boundary)
-    return max(distances, key=distances.__getitem__)
+    edge = grid_edge(neighbors)
+    middle = len(edge) // 2
+    start = edge[middle]
+    inward = next(light for light in neighbors[start] if len(neighbors[light]) == 4)
+    return int(straight_line(neighbors, start, inward)[middle])
 
 
-def grid_coordinates(neighbors: Neighbors, lights: Iterable[int]) -> dict[int, Point]:
-    corners = [light for light, adjacent in neighbors.items() if len(adjacent) == 2]
-    from_origin = distances_from(neighbors, [corners[0]])
-    x_corner = min(corners[1:], key=from_origin.__getitem__)
-    from_x_corner = distances_from(neighbors, [x_corner])
-    side = from_origin[x_corner]
-
-    coordinates = {}
-    for light in lights:
-        x = (from_origin[light] - from_x_corner[light] + side) // 2
-        coordinates[light] = (x, from_origin[light] - x)
-    return coordinates
+def grid_point(neighbors: Neighbors, light: str, edge_x: dict[str, int]) -> Point:
+    if light in edge_x:
+        return edge_x[light], 0
+    rays = (straight_line(neighbors, light, other) for other in neighbors[light])
+    path = next(ray for ray in rays if ray[-1] in edge_x)
+    return edge_x[path[-1]], len(path) - 1
 
 
 def displacement(start: Point, end: Point) -> Point:
@@ -68,15 +72,18 @@ def part_b(data: str) -> str:
     neighbors = parse_data(data)
     if len(neighbors) == 9:
         first_anchor, second_anchor = (11, 20), (10, 22)
-        target = 7
+        target = "7"
     else:
         first_anchor, second_anchor = (47, 30), (29, 59)
-        target = 2026
+        target = "2026"
 
-    local = grid_coordinates(neighbors, (1, 2, target))
-    local_dx, local_dy = displacement(local[1], local[2])
+    edge_x = {light: x for x, light in enumerate(grid_edge(neighbors))}
+    first, second, goal = (
+        grid_point(neighbors, light, edge_x) for light in ("1", "2", target)
+    )
+    local_dx, local_dy = displacement(first, second)
     world_dx, world_dy = displacement(first_anchor, second_anchor)
-    target_dx, target_dy = displacement(local[1], local[target])
+    target_dx, target_dy = displacement(first, goal)
 
     if abs(local_dx) != abs(world_dx):
         local_dx, local_dy = local_dy, local_dx
