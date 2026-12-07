@@ -1,7 +1,12 @@
+from collections.abc import Iterator
 from fractions import Fraction
 from math import gcd
 
 from run_util import run_puzzle
+
+Coordinate = int | Fraction
+References = tuple[str, ...]
+Coefficients = dict[str, int]
 
 
 def coordinates(text: str) -> tuple[int, int]:
@@ -9,7 +14,7 @@ def coordinates(text: str) -> tuple[int, int]:
     return int(x), int(y)
 
 
-def clues(data: str):
+def clues(data: str) -> Iterator[tuple[str, References, str | None]]:
     for line in data.splitlines():
         match line.split():
             case [name, "is", "at", offset]:
@@ -20,21 +25,24 @@ def clues(data: str):
                 yield name, (left, right), None
 
 
-def half(value):
+def half(value: Coordinate) -> Coordinate:
     return value // 2 if value % 2 == 0 else Fraction(value, 2)
 
 
 def part_a(data: str) -> str:
-    rules = {name: (refs, offset) for name, refs, offset in clues(data)}
+    rules: dict[str, tuple[References, str | None]] = {
+        name: (refs, offset) for name, refs, offset in clues(data)
+    }
 
-    def position(name):
+    def position(name: str) -> tuple[Coordinate, Coordinate]:
         refs, offset = rules[name]
-        if not refs:
-            return coordinates(offset)
-        x, y = position(refs[0])
         if offset is not None:
             dx, dy = coordinates(offset)
+            if not refs:
+                return dx, dy
+            x, y = position(refs[0])
             return x + dx, y + dy
+        x, y = position(refs[0])
         other_x, other_y = position(refs[1])
         return half(x + other_x), half(y + other_y)
 
@@ -43,10 +51,10 @@ def part_a(data: str) -> str:
 
 
 def part_b(data: str) -> str:
-    pivots = {}
+    pivots: dict[str, tuple[int, Coefficients, int, int]] = {}
     for name, refs, offset in clues(data):
         x, y = coordinates(offset) if offset is not None else (0, 0)
-        row = {name: len(refs) or 1}
+        row: Coefficients = {name: len(refs) or 1}
         for ref in refs:
             row[ref] = row.get(ref, 0) - 1
             if not row[ref]:
@@ -73,7 +81,7 @@ def part_b(data: str) -> str:
     return f"{Fraction(x, divisor)},{Fraction(y, divisor)}"
 
 
-def main():
+def main() -> None:
     examples = [
         ("""A is at 10606,13707
 B is +17,-161 from A
