@@ -72,15 +72,26 @@ def part_a(data: str) -> int:
     return prod(sum(minimum_moves(grid) for grid in region) for region in parse_data(data))
 
 
-def shelter_distances(grid: Grid) -> dict[Point, int]:
+def shelter_distances(grid: Grid, counted_direction: Point | None = None) -> dict[Point, int]:
     distances = dict.fromkeys(grid.shelters, 0)
     queue = deque(grid.shelters)
+    edge_costs = [
+        (dr, dc, int(counted_direction is None or (dr, dc) == counted_direction))
+        for dr, dc in DIRECTIONS
+    ]
     while queue:
-        point = queue.popleft()
-        for target in neighbors(point):
-            if target in grid.tiles and target not in distances:
-                distances[target] = distances[point] + 1
-                queue.append(target)
+        row, col = queue.popleft()
+        distance = distances[row, col]
+        for dr, dc, cost in edge_costs:
+            previous = row - dr, col - dc
+            candidate = distance + cost
+            if previous not in grid.tiles or candidate >= distances.get(previous, len(grid.tiles)):
+                continue
+            distances[previous] = candidate
+            if cost:
+                queue.append(previous)
+            else:
+                queue.appendleft(previous)
     return distances
 
 
@@ -94,18 +105,21 @@ def resolve_blocked_robots(positions: tuple[Point, ...], targets: tuple[Point, .
 
 
 def minimum_broadcasts(region: list[Grid]) -> int:
-    distances = {}
+    costs = {}
     moves = {}
     for grid in region:
-        distances.update(shelter_distances(grid))
+        distances = shelter_distances(grid)
+        directional = [shelter_distances(grid, direction) for direction in DIRECTIONS]
         for p in grid.tiles:
+            costs[p] = (distances[p], *(table[p] for table in directional))
             moves[p] = tuple(q if q in grid.tiles else p for q in neighbors(p))
 
     shared_grid = any(len(grid.robots) > 1 for grid in region)
     start = tuple(p for grid in region for p in sorted(grid.robots))
 
     def remaining(positions: tuple[Point, ...]) -> int:
-        return max(distances[p] for p in positions)
+        longest, up, down, left, right = map(max, zip(*(costs[p] for p in positions)))
+        return max(longest, up + down + left + right)
 
     best = {start: 0}
     bound = remaining(start)
