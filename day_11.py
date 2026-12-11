@@ -1,22 +1,28 @@
-from collections import Counter
+from bisect import bisect_right
 from math import inf
 from operator import gt, lt
 
 
+TARGET_ITEM = 2026
+BLOCK_THRESHOLD = 8
+
+
 def parse_data(data: str):
     for line in data.splitlines():
-        _, _, left, op, right, *guard = line.split()
-        sign, offset = (1, right) if op == "+" else (-1, left)
+        tokens = line.split()
+        if tokens[3] == "+":
+            sign, offset = 1, tokens[4]
+        else:
+            sign, offset = -1, tokens[2]
         condition = None
-        if guard:
-            _, _, comparison, limit = guard
-            compare = lt if comparison == "<" else gt
-            condition = compare, int(limit)
+        if len(tokens) > 5:
+            compare = lt if tokens[-2] == "<" else gt
+            condition = compare, int(tokens[-1])
         yield sign, int(offset), condition
 
 
 def part_a(data: str) -> int:
-    acc = 2026
+    acc = TARGET_ITEM
     for sign, offset, condition in parse_data(data):
         if condition is not None:
             compare, limit = condition
@@ -26,29 +32,81 @@ def part_a(data: str) -> int:
     return acc
 
 
-def part_b(data: str) -> int:
-    ranges = {(-inf, inf): 1}
+def affine_blocks(data: str):
+    identity = (-inf, inf, 1, 0)
+    pieces = [identity]
     for sign, offset, condition in parse_data(data):
-        following = Counter()
-        for (lo, hi), count in ranges.items():
-            if condition is not None:
-                compare, limit = condition
-                if compare is lt:
-                    skip_lo, skip_hi = max(lo, limit), hi
-                    hi = min(hi, limit - 1)
-                else:
-                    skip_lo, skip_hi = lo, min(hi, limit)
-                    lo = max(lo, limit + 1)
-                if skip_lo <= skip_hi:
-                    following[skip_lo, skip_hi] += count
+        if condition is None:
+            pieces = [
+                (lo, hi, sign * slope, sign * bias + offset)
+                for lo, hi, slope, bias in pieces
+            ]
+            continue
 
-            if lo <= hi:
-                if sign == -1:
-                    lo, hi = -hi, -lo
-                following[lo + offset, hi + offset] += count
-        ranges = following
+        compare, limit = condition
+        following = []
+        for lo, hi, slope, bias in pieces:
+            crossing = slope * (limit - bias)
+            moved = sign * slope, sign * bias + offset
+            kept = slope, bias
+            if (compare is lt) == (slope > 0):
+                cut = crossing
+                left, right = moved, kept
+            else:
+                cut = crossing + 1
+                left, right = kept, moved
+            if lo < cut:
+                following.append((lo, min(hi, cut), *left))
+            if cut < hi:
+                following.append((max(lo, cut), hi, *right))
+        pieces = following
+        if len(pieces) >= BLOCK_THRESHOLD:
+            yield pieces
+            pieces = [identity]
+    if pieces != [identity]:
+        yield pieces
 
-    return sum(count for (lo, hi), count in ranges.items() if lo <= 2026 <= hi)
+
+def count_below(x, tables):
+    count, direction = 0, 1
+    for cuts, segments in reversed(tables):
+        sign, offset, base = segments[bisect_right(cuts, x)]
+        count += direction * base
+        if sign == 0:
+            return count
+        x = sign * x + offset
+        direction *= sign
+    return count + direction * (x > TARGET_ITEM)
+
+
+def part_b(data: str) -> int:
+    tables = []
+    suffix_count = 1
+    for pieces in reversed(list(affine_blocks(data))):
+        ranks = {-inf: 0, inf: suffix_count}
+        cuts, segments = [], []
+        block_count = 0
+        for lo, hi, sign, bias in pieces:
+            boundary_offset = bias + (sign < 0)
+            start = -sign * inf if lo == -inf else sign * lo + boundary_offset
+            stop = sign * inf if hi == inf else sign * hi + boundary_offset
+            for boundary in (start, stop):
+                if boundary not in ranks:
+                    ranks[boundary] = count_below(boundary, tables)
+
+            cuts.append(lo)
+            start_rank, stop_rank = ranks[start], ranks[stop]
+            if start_rank == stop_rank:
+                segments.append((0, 0, block_count))
+            else:
+                segments.append((sign, boundary_offset, block_count - sign * start_rank))
+                block_count += sign * (stop_rank - start_rank)
+
+        if block_count == 0:
+            return 0
+        tables.append((cuts[1:], segments))
+        suffix_count = block_count
+    return suffix_count
 
 
 def main():
