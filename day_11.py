@@ -1,19 +1,14 @@
-from bisect import bisect_right
-from math import inf
+from bisect import bisect_left, bisect_right
+from itertools import accumulate
 from operator import gt, lt
 
-
 TARGET_ITEM = 2026
-BLOCK_THRESHOLD = 8
 
 
 def parse_data(data: str):
     for line in data.splitlines():
         tokens = line.split()
-        if tokens[3] == "+":
-            sign, offset = 1, tokens[4]
-        else:
-            sign, offset = -1, tokens[2]
+        sign, offset = (1, tokens[4]) if tokens[3] == "+" else (-1, tokens[2])
         condition = None
         if len(tokens) > 5:
             compare = lt if tokens[-2] == "<" else gt
@@ -32,81 +27,71 @@ def part_a(data: str) -> int:
     return acc
 
 
-def affine_blocks(data: str):
-    identity = (-inf, inf, 1, 0)
-    pieces = [identity]
+def right_hand_rules(data: str):
+    orientation, origin = 1, 0
+    rules = []
     for sign, offset, condition in parse_data(data):
-        if condition is None:
-            pieces = [
-                (lo, hi, sign * slope, sign * bias + offset)
-                for lo, hi, slope, bias in pieces
-            ]
-            continue
-
-        compare, limit = condition
-        following = []
-        for lo, hi, slope, bias in pieces:
-            crossing = slope * (limit - bias)
-            moved = sign * slope, sign * bias + offset
-            kept = slope, bias
-            if (compare is lt) == (slope > 0):
-                cut = crossing
-                left, right = moved, kept
-            else:
-                cut = crossing + 1
-                left, right = kept, moved
-            if lo < cut:
-                following.append((lo, min(hi, cut), *left))
-            if cut < hi:
-                following.append((max(lo, cut), hi, *right))
-        pieces = following
-        if len(pieces) >= BLOCK_THRESHOLD:
-            yield pieces
-            pieces = [identity]
-    if pieces != [identity]:
-        yield pieces
+        next_origin = sign * origin + offset
+        if condition:
+            compare, limit = condition
+            moves_right = (compare is gt) == (orientation > 0)
+            cut = orientation * (limit - origin) + moves_right
+            shift = orientation * (next_origin - origin)
+            if not moves_right:
+                shift *= -sign
+            rules.append((cut, sign, shift + (sign < 0)))
+            if moves_right:
+                continue
+        orientation *= sign
+        origin = next_origin
+    return rules, orientation * (TARGET_ITEM - origin)
 
 
-def count_below(x, tables):
-    count, direction = 0, 1
-    for cuts, segments in reversed(tables):
-        sign, offset, base = segments[bisect_right(cuts, x)]
-        count += direction * base
-        if sign == 0:
-            return count
-        x = sign * x + offset
-        direction *= sign
-    return count + direction * (x > TARGET_ITEM)
+def preimage_edges(edges, cut, sign, offset):
+    left = bisect_left(edges, cut)
+    if sign > 0:
+        right = bisect_right(edges, cut + offset)
+        tail = [x - offset for x in edges[right:]]
+    else:
+        right = bisect_left(edges, offset - cut)
+        tail = [offset - x for x in reversed(edges[:right])]
+    seam = [cut] if left % 2 != right % 2 else []
+    return edges[:left] + seam + tail
 
 
 def part_b(data: str) -> int:
-    tables = []
-    suffix_count = 1
-    for pieces in reversed(list(affine_blocks(data))):
-        ranks = {-inf: 0, inf: suffix_count}
-        cuts, segments = [], []
-        block_count = 0
-        for lo, hi, sign, bias in pieces:
-            boundary_offset = bias + (sign < 0)
-            start = -sign * inf if lo == -inf else sign * lo + boundary_offset
-            stop = sign * inf if hi == inf else sign * hi + boundary_offset
-            for boundary in (start, stop):
-                if boundary not in ranks:
-                    ranks[boundary] = count_below(boundary, tables)
-
-            cuts.append(lo)
-            start_rank, stop_rank = ranks[start], ranks[stop]
-            if start_rank == stop_rank:
-                segments.append((0, 0, block_count))
-            else:
-                segments.append((sign, boundary_offset, block_count - sign * start_rank))
-                block_count += sign * (stop_rank - start_rank)
-
-        if block_count == 0:
+    rules, target = right_hand_rules(data)
+    edges = [target, target + 1]
+    while len(edges) <= len(rules):
+        edges = preimage_edges(edges, *rules.pop())
+        if not edges:
             return 0
-        tables.append((cuts[1:], segments))
-        suffix_count = block_count
-    return suffix_count
+
+    lengths = (hi - lo for lo, hi in zip(edges[::2], edges[1::2]))
+    prefix_counts = list(accumulate(lengths, initial=0))
+    layers = []
+
+    def count_below(x):
+        count, direction = 0, 1
+        for cut, sign, offset, adjustment in reversed(layers):
+            if x >= cut:
+                count += direction * adjustment
+                direction *= sign
+                x = sign * x + offset
+        index = bisect_right(edges, x)
+        rank = prefix_counts[index // 2]
+        if index % 2:
+            rank += x - edges[index - 1]
+        return count + direction * rank
+
+    total = prefix_counts[-1]
+    for cut, sign, offset in reversed(rules):
+        adjustment = count_below(cut) - sign * count_below(sign * cut + offset)
+        total = adjustment + (total if sign > 0 else 0)
+        if total == 0:
+            return 0
+        layers.append((cut, sign, offset, adjustment))
+    return total
 
 
 def main():
