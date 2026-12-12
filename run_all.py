@@ -12,7 +12,7 @@ def solve_day_part(day_and_part):
     day, part = day_and_part
     title = f'day {day} - part {part}'
 
-    if day == 25 and part != 'a':
+    if day in (12, 25) and part != 'a':
         return title, None
 
     data = get_data(day=day)
