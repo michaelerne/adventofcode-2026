@@ -1,148 +1,114 @@
+"""Day 12. Find the shortest path across the recursively expanded workshop.
+
+In these schematics, only the midpoint opening on each side of a room can
+lead through to another opening. The other openings along an expanded edge
+lead to dead ends. A room of any depth can therefore be summarized by at
+most six crossing costs, one for each reachable pair of doors.
+
+Start at the bottom. On a mundane floor, BFS finds the cost between reachable
+doors. In a recursive layout, each tile is a child room whose crossing costs
+we already know. Dijkstra tracks which tile we are in and which side we
+entered. Leaving a child through its east door, for example, enters its
+neighbor through the west door. Each pass gives us the costs one level up.
+
+Crossing costs count floor cells, including both endpoints. The door cells
+on either side of a boundary are adjacent, so the cell counts add directly.
+The final west-to-east crossing of T takes one fewer step than it has cells.
+"""
+
 import re
-from functools import cache
+from collections import deque
 from heapq import heappop, heappush
-from itertools import batched, combinations
+from itertools import batched
 
 from run_util import run_puzzle
 
 NORTH, EAST, SOUTH, WEST = range(4)
 OPPOSITE = (SOUTH, WEST, NORTH, EAST)
-FLOOR_BITS = str.maketrans(".#", "10")
-FINISH = ("T", frozenset((WEST, EAST)))
 
 
-def doors(size, stride, origin=0):
-    mid, last = size // 2, size - 1
-    west = origin + mid * stride
-    return origin + mid, west + last, origin + last * stride + mid, west
-
-
-@cache
-def floor_frontiers(size):
-    stride = size + 1
-    ports = [1 << pos for pos in doors(size, stride)]
-    layers = [side * stride**2 for side in range(3)]
-    targets = {ports[b] << layers[a]: frozenset((a, b)) for a, b in combinations(range(4), 2)}
-    frontier = sum(port << shift for port, shift in zip(ports, layers))
-    return frontier, sum(1 << shift for shift in layers), sum(targets), targets
-
-
-def floor_lengths(name, floor):
-    stride = len(floor) + 1
-    frontier, copies, door_mask, targets = floor_frontiers(len(floor))
-    walkable = int("0".join(floor).translate(FLOOR_BITS)[::-1], 2)
-    remaining = walkable * copies & ~frontier
-    length = 1
-    while frontier:
-        neighbors = (frontier << 1) | (frontier >> 1) | (frontier << stride) | (frontier >> stride)
-        frontier = neighbors & remaining
-        remaining ^= frontier
-        length += 1
-        if found := frontier & door_mask:
-            yield from (((name, pair), length) for port, pair in targets.items() if port & found)
-
-
-def parse_data(data):
-    layouts, lengths = {}, {}
-    for header, layout, floor in batched(re.split(r"\n\s*\n", data.strip()), 3):
-        name = header.split('"')[1]
-        layouts[name] = layout.splitlines()
-        lengths.update(floor_lengths(name, floor.splitlines()))
-    return layouts, lengths
-
-
-def join_branches(left, right):
-    for i, ((name, first), (_, second)) in enumerate(zip(left, right)):
-        if first != second:
-            return [*left[i + 1:], (name, first ^ second), *right[i + 1:]]
-    return right
-
-
-class Room:
-    def __init__(self, name, layout, turns):
-        self.name = name
-        stride = len(layout) + 2
+class Grid:
+    def __init__(self, block):
+        rows = block.splitlines()
+        size = len(rows)
+        stride = size + 2
         border = " " * stride
-        grid = border + "".join(f" {row} " for row in layout) + border
-        self.moves = [turns[tile] for tile in grid]
-        self.doors = doors(len(layout), stride, stride + 1)
-        self.offsets = (-stride, 1, stride, -1)
-        self.exits = {pos + self.offsets[side]: side for side, pos in enumerate(self.doors)}
+        self.cells = border + "".join(f" {row} " for row in rows) + border
+        self.steps = (-stride, 1, stride, -1)
+        mid, last = size // 2, size - 1
+        doors = ((0, mid), (mid, last), (last, mid), (mid, 0))
+        self.doors = [(row + 1) * stride + col + 1 for row, col in doors]
+        # Landing in the padding outside a door completes the last child crossing.
+        self.exits = {cell + step: side for side, (cell, step) in enumerate(zip(self.doors, self.steps))}
+        self.fixed_routes = {}
 
-    def routes(self):
-        routes = {}
-        visited = bytearray(4 * len(self.moves))
-        trail = [None] * len(visited)
-        pending = {NORTH, EAST, SOUTH}
-        while pending:
-            side = pending.pop()
-            paths = {side: []}
-            stack = [(self.doors[side], side, 0, None)]
-            while stack:
-                cell, entry, depth, crossing = stack.pop()
-                state = 4 * cell + entry
-                if visited[state]:
-                    return None
-                visited[state] = 1
-                trail[depth] = crossing
-                for other, arrival, key in self.moves[cell][entry]:
-                    neighbor = cell + self.offsets[other]
-                    if self.moves[neighbor][arrival]:
-                        stack.append((neighbor, arrival, depth + 1, key))
-                    elif neighbor in self.exits:
-                        paths[self.exits[neighbor]] = trail[1:depth + 1] + [key]
-            pending.difference_update(paths)
-            for (a, left), (b, right) in combinations(paths.items(), 2):
-                routes[self.name, frozenset((a, b))] = join_branches(left, right)
-        return routes
-
-    def shortest(self, lengths):
-        for side, start in enumerate(self.doors[:-1]):
-            visited = bytearray(4 * len(self.moves))
-            queue = [(0, start, side)]
+    def floor_lengths(self):
+        # Crossings are reversible. Searching from the first three doors covers all six pairs.
+        for side, door in enumerate(self.doors[:-1]):
+            distances = {door: 1}
+            queue = deque([door])
             while queue:
-                length, cell, entry = heappop(queue)
-                state = 4 * cell + entry
-                if visited[state]:
+                cell = queue.popleft()
+                for step in self.steps:
+                    neighbor = cell + step
+                    if self.cells[neighbor] == "." and neighbor not in distances:
+                        distances[neighbor] = distances[cell] + 1
+                        queue.append(neighbor)
+            for other in range(side + 1, 4):
+                if self.doors[other] in distances:
+                    yield side, other, distances[self.doors[other]]
+
+    def routes(self, turns, door_pairs):
+        if door_pairs in self.fixed_routes:
+            return self.fixed_routes[door_pairs]
+        moves = [turns[tile] for tile in self.cells]
+        paths = {}
+        unique = True
+        for side, door in enumerate(self.doors[:-1]):
+            queue = [(0, (door, side), ())]
+            seen = set()
+            while queue:
+                length, state, path = heappop(queue)
+                if state in seen:
+                    # Two paths reach this state. Their relative costs can change at the next depth.
+                    unique = False
                     continue
-                visited[state] = 1
-                if (exit_side := self.exits.get(cell, side)) > side:
-                    yield (self.name, frozenset((side, exit_side))), length
-                for other, arrival, key in self.moves[cell][entry]:
-                    heappush(queue, (length + lengths[key], cell + self.offsets[other], arrival))
-
-
-def compile_rooms(layouts, pairs):
-    turns = {name: [[], [], [], []] for name in layouts}
-    turns[" "] = ((),) * 4
-    for key in pairs:
-        name, (a, b) = key
-        turns[name][a].append((b, OPPOSITE[b], key))
-        turns[name][b].append((a, OPPOSITE[a], key))
-    routes, cyclic = {}, []
-    for name, layout in layouts.items():
-        room = Room(name, layout, turns)
-        if (paths := room.routes()) is None:
-            cyclic.append(room)
-        else:
-            routes.update(paths)
-    return routes, cyclic
+                seen.add(state)
+                cell, entry = state
+                if cell in self.exits and side < self.exits[cell]:
+                    paths[side, self.exits[cell]] = path
+                for exit_side, arrival, key, cost in moves[cell][entry]:
+                    neighbor = cell + self.steps[exit_side]
+                    if moves[neighbor][arrival] or neighbor in self.exits:
+                        heappush(queue, (length + cost, (neighbor, arrival), path + (key,)))
+        # With the same reachable door pairs, a unique path only needs its costs summed again.
+        if unique:
+            self.fixed_routes[door_pairs] = paths
+        return paths
 
 
 def part_a(data: str, expansions: int = 8) -> int:
-    layouts, lengths = parse_data(data)
-    pairs = None
-    for _ in range(max(0, expansions) + 1):
-        if pairs != lengths.keys():
-            pairs = lengths.keys()
-            routes, cyclic = compile_rooms(layouts, pairs)
-        cost = lengths.__getitem__
-        expanded = {key: sum(map(cost, path)) for key, path in routes.items()}
-        for room in cyclic:
-            expanded.update(room.shortest(lengths))
-        lengths = expanded
-    return lengths[FINISH] - 1
+    layouts, lengths = {}, {}
+    for header, layout, floor in batched(re.split(r"\n\s*\n", data.strip()), 3):
+        name = header.split('"')[1]
+        layouts[name] = Grid(layout)
+        for entry, exit_side, cost in Grid(floor).floor_lengths():
+            lengths[name, entry, exit_side] = cost
 
+    # Even at zero expansions, T is a layout of mundane rooms that we must cross.
+    for _ in range(max(0, expansions) + 1):
+        turns = {tile: [[], [], [], []] for tile in (*layouts, " ")}
+        for key, cost in lengths.items():
+            name, entry, exit_side = key
+            turns[name][entry].append((exit_side, OPPOSITE[exit_side], key, cost))
+            turns[name][exit_side].append((entry, OPPOSITE[entry], key, cost))
+        door_pairs = frozenset(lengths)
+        lengths = {
+            (name, *pair): sum(lengths[key] for key in path)
+            for name, layout in layouts.items()
+            for pair, path in layout.routes(turns, door_pairs).items()
+        }
+    return lengths["T", EAST, WEST] - 1
 
 
 EXAMPLE = """Room "T":
