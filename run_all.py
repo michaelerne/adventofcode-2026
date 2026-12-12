@@ -37,7 +37,7 @@ def main():
     days_solved = max(int(file.split('.')[0][-2:]) for file in os.listdir(os.path.dirname(__file__)) if file.startswith('day_'))
     days_and_parts = itertools.product(range(1, days_solved + 1), ['a', 'b'])
 
-    with Pool(processes=32) as pool:
+    with Pool(processes=1) as pool:
         start = time.perf_counter_ns()
         results = pool.map(solve_day_part, days_and_parts)
         end = time.perf_counter_ns()
@@ -47,7 +47,7 @@ def main():
             duration /= 1E6
         print(f'{title}: {duration} ms')
 
-    print(f'solved all {days_solved} days in {(end - start) / 1E6} ms, sum of parts {sum(timing for _, timing in results)/1E6} ms')
+    print(f'solved all {days_solved} days in {(end - start) / 1E6} ms, sum of parts {sum(timing for _, timing in results if timing is not None)/1E6} ms')
 
 
 if __name__ == '__main__':
